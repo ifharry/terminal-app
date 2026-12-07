@@ -1,0 +1,31 @@
+[package]
+name = "terminal-app"
+version = "0.1.0"
+edition = "2021"
+description = "Run native Linux (headless Xvfb/X11) and macOS GUI apps inside a terminal pane (Rex, Ghostty, kitty)"
+license = "MIT"
+repository = "https://github.com/ifharry/terminal-app"
+
+[[bin]]
+name = "terminal-app"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+flate2 = "1"
+libc = "0.2"
+png = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", features = ["shm", "xtest", "damage", "randr", "xfixes"] }
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
