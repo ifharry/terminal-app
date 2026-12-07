@@ -1,51 +1,24 @@
-//! `terminal-app skill setup|show|status|remove`: installs an agent skill guide
-//! so coding agents know how to launch and drive GUI apps inside Rex/terminal panes.
+//! `terminal-app skill setup|show|status|remove`: installs the agent skill guide
+//! so coding agents (Antigravity, Claude Code, Codex, etc.) know how to launch
+//! and drive GUI apps inside Rex / Ghostty / kitty panes.
 
 use std::fs;
 use std::path::PathBuf;
 
-pub const SKILL_MD: &str = r#"---
-name: terminal-app
-description: Launch and control Linux (headless Xvfb) and macOS GUI apps (Chrome, Firefox, Calculator, desktop apps) inside a terminal pane (Rex, Ghostty, kitty).
----
-
-# terminal-app
-
-Run a GUI application inside a terminal pane over Kitty graphics (works locally AND remotely over Rex/SSH).
-
-## Open an app in a Rex split pane
-
-```sh
-# Open a URL in Chrome inside a new Rex split pane:
-rex split -b "$REX_BLOCK" --split=right -- terminal-app open chrome -- http://localhost:8000
-
-# Open a local app:
-rex split -b "$REX_BLOCK" --split=right -- terminal-app open Calculator
-```
-
-## Drive a running pane from the CLI
-
-```sh
-terminal-app ls --json
-terminal-app screenshot /tmp/pane.png
-terminal-app tap 200 150
-terminal-app type "hello world"
-terminal-app key ctrl+l
-terminal-app scroll down 5
-terminal-app close
-```
-
-Use `--pane NAME|BLOCK|PID` when more than one pane is running.
-"#;
+pub const SKILL_MD: &str = include_str!("../skills/terminal-app/SKILL.md");
 
 fn skill_paths() -> Vec<PathBuf> {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/tmp"));
-    vec![
+    let mut paths = vec![
         home.join(".agents/skills/terminal-app/SKILL.md"),
         home.join(".claude/skills/terminal-app/SKILL.md"),
-    ]
+    ];
+    if home.join(".codex").is_dir() {
+        paths.push(home.join(".codex/skills/terminal-app/SKILL.md"));
+    }
+    paths
 }
 
 pub fn setup() -> Result<(), String> {
