@@ -1,12 +1,15 @@
 mod agent;
 mod backend;
+mod bench;
 mod browser;
 mod doctor;
 mod input;
 mod kitty;
 mod log;
+mod pump;
 mod rex;
 mod session;
+mod simd;
 mod skill;
 mod tty;
 mod viewport;
@@ -27,7 +30,7 @@ USAGE:
   terminal-app [open] [options] <app | url> [-- <app args...>]
 
 OPTIONS:
-  --fps N                 target frame rate (default: 60)
+  --fps N                 target frame rate (default: 120)
   --transport MODE        kitty transport: auto | direct | shm (default: auto)
   --dpr N                 device pixel ratio override (default: auto — 3x iPhone, 2x MacBook, 1x std)
   --scale N               alias for --dpr
@@ -52,6 +55,7 @@ SETUP & UTILITIES:
   terminal-app rex uninstall     remove Rex command palette actions
   terminal-app skill setup|status|show|remove
   terminal-app doctor            check dependencies, permissions, and Kitty graphics support
+  terminal-app bench             benchmark SIMD diff/swizzle and capture FPS
   terminal-app --version
 
 AGENT / SCRIPT CONTROL:
@@ -85,6 +89,7 @@ fn main() {
             return;
         }
         ["doctor"] => process::exit(doctor::run()),
+        ["bench"] => process::exit(bench::run()),
         ["rex", "install"] => exit_with(rex::install()),
         ["rex", "uninstall"] => exit_with(rex::uninstall()),
         ["browser", "install"] => match browser::install_chrome() {
@@ -129,7 +134,7 @@ fn main() {
     }
 
     // Parse `open` options
-    let mut fps = 60u32;
+    let mut fps = 120u32;
     let mut transport = TransportPref::Auto;
     let mut no_hover = false;
     let mut keep_running = false;

@@ -320,7 +320,7 @@ impl Tty {
         use std::io::Write;
 
         let mut enc = ZlibEncoder::new(Vec::new(), Compression::fast());
-        if enc.write_all(&[0xff, 0x00, 0x00, 0xff]).is_err() {
+        if enc.write_all(&[0xff, 0x00, 0x00]).is_err() {
             return false;
         }
         let compressed = match enc.finish() {
@@ -328,7 +328,7 @@ impl Tty {
             Err(_) => return false,
         };
         let b64 = base64::engine::general_purpose::STANDARD.encode(&compressed);
-        let seq = format!("\x1b_Gi=31338,s=1,v=1,a=q,t=d,f=32,o=z;{b64}\x1b\\");
+        let seq = format!("\x1b_Gi=31338,s=1,v=1,a=q,t=d,f=24,o=z;{b64}\x1b\\");
         self.write_str(&seq);
         let resp = self.read_reply(Duration::from_millis(350), |s| {
             s.contains("i=31338") && s.contains("\x1b\\")
@@ -337,8 +337,8 @@ impl Tty {
     }
 
     fn probe_direct_raw(&self) -> bool {
-        let b64 = base64::engine::general_purpose::STANDARD.encode([0xffu8, 0x00, 0x00, 0xff]);
-        let seq = format!("\x1b_Gi=31339,s=1,v=1,a=q,t=d,f=32;{b64}\x1b\\");
+        let b64 = base64::engine::general_purpose::STANDARD.encode([0xffu8, 0x00, 0x00]);
+        let seq = format!("\x1b_Gi=31339,s=1,v=1,a=q,t=d,f=24;{b64}\x1b\\");
         self.write_str(&seq);
         let resp = self.read_reply(Duration::from_millis(350), |s| {
             s.contains("i=31339") && s.contains("\x1b\\")

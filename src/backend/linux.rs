@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Read;
-use std::os::unix::io::{FromRawFd, RawFd};
+use std::os::unix::io::{AsRawFd, FromRawFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -245,6 +245,7 @@ pub struct LinuxBackend {
     launched_at: Instant,
     ever_had_window: bool,
     damaged: bool,
+    batching_input: bool,
     shut_down: bool,
 }
 
@@ -362,6 +363,7 @@ impl LinuxBackend {
             launched_at: Instant::now(),
             ever_had_window: false,
             damaged: true,
+            batching_input: false,
             shut_down: false,
         };
 
@@ -646,11 +648,26 @@ impl LinuxBackend {
                 }
             }
         }
-        let _ = self.conn.flush();
+        if !self.batching_input {
+            let _ = self.conn.flush();
+        }
     }
 }
 
 impl DisplayBackend for LinuxBackend {
+    fn poll_fd(&self) -> Option<RawFd> {
+        Some(self.conn.stream().as_raw_fd())
+    }
+
+    fn begin_input_batch(&mut self) {
+        self.batching_input = true;
+    }
+
+    fn end_input_batch(&mut self) {
+        self.batching_input = false;
+        let _ = self.conn.flush();
+    }
+
     fn info(&self) -> WindowSnapshot {
         WindowSnapshot {
             app_name: self.app_name.clone(),
@@ -733,7 +750,7 @@ impl DisplayBackend for LinuxBackend {
         had_damage
     }
 
-    fn capture_rgba(&mut self, out_rgba: &mut Vec<u8>) -> Result<Option<(usize, usize)>, String> {
+    fn capture_bgra(&mut self, out_bgra: &mut Vec<u8>) -> Result<Option<(usize, usize)>, String> {
         let w = self.pane_w.min(self.canvas_w) as usize;
         let h = self.pane_h.min(self.canvas_h) as usize;
         if w == 0 || h == 0 {
@@ -741,8 +758,8 @@ impl DisplayBackend for LinuxBackend {
         }
 
         let needed = w * h * 4;
-        if out_rgba.len() != needed {
-            out_rgba.resize(needed, 0);
+        if out_bgra.len() != needed {
+            out_bgra.resize(needed, 0);
         }
 
         if let Some(ref shm) = self.shm {
@@ -765,7 +782,7 @@ impl DisplayBackend for LinuxBackend {
                     .map_err(|e| format!("shm_get_image reply: {e}"))?;
                 let _ = reply;
                 let src = unsafe { std::slice::from_raw_parts(shm.ptr, needed) };
-                swizzle_bgrx_to_rgba(src, out_rgba);
+                out_bgra.copy_from_slice(src);
                 return Ok(Some((w, h)));
             }
         }
@@ -787,7 +804,7 @@ impl DisplayBackend for LinuxBackend {
             .map_err(|e| format!("get_image reply: {e}"))?;
 
         if reply.data.len() >= needed {
-            swizzle_bgrx_to_rgba(&reply.data[..needed], out_rgba);
+            out_bgra.copy_from_slice(&reply.data[..needed]);
             return Ok(Some((w, h)));
         }
         Ok(None)
@@ -880,7 +897,9 @@ impl DisplayBackend for LinuxBackend {
                     .xtest_fake_input(xproto::BUTTON_RELEASE_EVENT, 7, 0, self.root, 0, 0, 0);
             }
         }
-        let _ = self.conn.flush();
+        if !self.batching_input {
+            let _ = self.conn.flush();
+        }
     }
 
     fn inject_key(&mut self, code: KeyCode, mods: Modifiers, kind: KeyEventKind) {
@@ -1115,6 +1134,8 @@ fn spawn_xvfb(canvas_w: u32, canvas_h: u32) -> Result<(String, Child), String> {
             "-screen",
             "0",
             &screen_arg,
+            "-fakescreenfps",
+            "120",
             "+extension",
             "RANDR",
             "+extension",
@@ -1220,6 +1241,7 @@ fn spawn_linux_app(
                 "--window-position=0,0".into(),
                 "--no-first-run".into(),
                 "--no-default-browser-check".into(),
+                "--enable-smooth-scrolling".into(),
                 "--disable-gpu".into(),
                 "--disable-dev-shm-usage".into(),
                 "--no-sandbox".into(),
@@ -1523,17 +1545,6 @@ pub fn find_in_path(name: &str) -> Option<PathBuf> {
     None
 }
 
-/// Fast BGRX (X11 ZPixmap 24/32-bit little-endian) -> RGBA8888 conversion.
-#[inline]
-fn swizzle_bgrx_to_rgba(src: &[u8], dst: &mut [u8]) {
-    for (s, d) in src.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
-        d[0] = s[2]; // R
-        d[1] = s[1]; // G
-        d[2] = s[0]; // B
-        d[3] = 0xff; // A
-    }
-}
-
 fn x11_mouse_button(btn: MouseButton) -> u8 {
     match btn {
         MouseButton::Left => 1,
@@ -1621,7 +1632,7 @@ mod tests {
 
         while Instant::now() < deadline {
             backend.poll_events();
-            if let Ok(Some((w, h))) = backend.capture_rgba(&mut rgba) {
+            if let Ok(Some((w, h))) = backend.capture_bgra(&mut rgba) {
                 assert_eq!((w, h), (735, 1350));
                 if rgba.chunks_exact(4).any(|px| px[0] > 10 || px[1] > 10 || px[2] > 10) {
                     got_non_black = true;
@@ -1636,7 +1647,7 @@ mod tests {
         backend.resize(1440, 900).expect("resize failed");
         std::thread::sleep(Duration::from_millis(150));
         backend.poll_events();
-        let dims = backend.capture_rgba(&mut rgba).expect("capture after resize failed");
+        let dims = backend.capture_bgra(&mut rgba).expect("capture after resize failed");
         assert_eq!(dims, Some((1440, 900)));
 
         // Verify mouse & keyboard injection don't error

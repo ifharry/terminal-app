@@ -132,16 +132,15 @@ struct TappMacSession {
             }
         }
         if (s->frame_buf && needed <= s->frame_cap) {
+            // Keep raw BGRA directly — Rust NEON SIMD diffs BGRA and swizzles straight into /dev/shm!
             const uint8_t *src = (const uint8_t *)base;
             uint8_t *dst = s->frame_buf;
-            for (size_t y = 0; y < h; y++) {
-                const uint8_t *row = src + y * bpr;
-                uint8_t *out = dst + y * w * 4;
-                for (size_t x = 0; x < w; x++) {
-                    out[x * 4 + 0] = row[x * 4 + 2]; // R
-                    out[x * 4 + 1] = row[x * 4 + 1]; // G
-                    out[x * 4 + 2] = row[x * 4 + 0]; // B
-                    out[x * 4 + 3] = 0xff;           // A
+            size_t row_bytes = w * 4;
+            if (bpr == row_bytes) {
+                memcpy(dst, src, needed);
+            } else {
+                for (size_t y = 0; y < h; y++) {
+                    memcpy(dst + y * row_bytes, src + y * bpr, row_bytes);
                 }
             }
             s->frame_len = needed;
@@ -498,7 +497,15 @@ TappMacSession *tapp_mac_launch(const TappMacLaunchOpts *opts, char *err_buf, si
         s->width_px = opts->width_px;
         s->height_px = opts->height_px;
         s->scale = scale;
-        s->fps = opts->fps ?: 60;
+        uint32_t host_hz = 60;
+        CGDisplayModeRef curMode = CGDisplayCopyDisplayMode(CGMainDisplayID());
+        if (curMode) {
+            double r = CGDisplayModeGetRefreshRate(curMode);
+            if (r >= 100.0) host_hz = 120;
+            else if (r >= 50.0) host_hz = (uint32_t)(r + 0.5);
+            CGDisplayModeRelease(curMode);
+        }
+        s->fps = opts->fps ? MIN(opts->fps, host_hz) : host_hz;
         s->keep_running = opts->keep_running;
         s->frame_lock = [[NSLock alloc] init];
 
@@ -672,7 +679,8 @@ void tapp_mac_inject_mouse(TappMacSession *s, int32_t x_px, int32_t y_px, int32_
 
     CGEventRef ev = NULL;
     if (kind == 3) {
-        ev = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitLine, 2, scroll_dy, scroll_dx);
+        // Pixel-unit scroll for silky ProMotion smooth scrolling on macOS
+        ev = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 2, scroll_dy * 18, scroll_dx * 18);
         if (ev) CGEventSetLocation(ev, pt);
     } else {
         CGMouseButton mb = (button == 2) ? kCGMouseButtonRight : (button == 1 ? kCGMouseButtonCenter : kCGMouseButtonLeft);

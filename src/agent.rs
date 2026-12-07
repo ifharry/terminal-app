@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::io::{AsRawFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -97,6 +98,10 @@ impl PaneServer {
             sock_path,
             listener,
         })
+    }
+
+    pub fn poll_fd(&self) -> RawFd {
+        self.listener.as_raw_fd()
     }
 
     pub fn update_viewport(&self, width: u32, height: u32, logical_width: u32, logical_height: u32, dpr: f32) {

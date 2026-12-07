@@ -1,3 +1,5 @@
+use std::os::unix::io::RawFd;
+
 use crate::input::{KeyCode, KeyEventKind, Modifiers, MouseKind};
 
 #[cfg(target_os = "linux")]
@@ -46,13 +48,22 @@ pub struct WindowSnapshot {
 
 pub trait DisplayBackend {
     fn info(&self) -> WindowSnapshot;
+    /// Optional OS file descriptor that becomes readable when display/damage events arrive
+    /// (e.g. X11 socket fd on Linux for instant 0ms XDamage wakeup).
+    fn poll_fd(&self) -> Option<RawFd> {
+        None
+    }
     /// Processes pending display/WM events; returns true if new frame damage occurred.
     fn poll_events(&mut self) -> bool;
-    /// Captures the current pane viewport into `out_rgba` (RGBA8888, `w * h * 4`).
+    /// Captures the current pane viewport as native BGRA/BGRX8888 into `out_bgra` (`w * h * 4`).
     /// Returns `Ok(Some((w, h)))` on success, `Ok(None)` if not ready yet.
-    fn capture_rgba(&mut self, out_rgba: &mut Vec<u8>) -> Result<Option<(usize, usize)>, String>;
+    fn capture_bgra(&mut self, out_bgra: &mut Vec<u8>) -> Result<Option<(usize, usize)>, String>;
     /// Resizes the virtual window / viewport to `(width, height)` pixels.
     fn resize(&mut self, width: u32, height: u32) -> Result<(), String>;
+    /// Hints that a batch of input events is starting (defers flush until `end_input_batch`).
+    fn begin_input_batch(&mut self) {}
+    /// Flushes any batched input events to the display server.
+    fn end_input_batch(&mut self) {}
     /// Injects a mouse event at pane-local pixel coordinates `(x, y)`.
     fn inject_mouse(&mut self, x: i32, y: i32, kind: MouseKind, mods: Modifiers);
     /// Injects a keyboard event.

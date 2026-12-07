@@ -164,21 +164,21 @@ impl DisplayBackend for MacosBackend {
         unsafe { tapp_mac_poll_dirty(self.ptr) }
     }
 
-    fn capture_rgba(&mut self, out_rgba: &mut Vec<u8>) -> Result<Option<(usize, usize)>, String> {
+    fn capture_bgra(&mut self, out_bgra: &mut Vec<u8>) -> Result<Option<(usize, usize)>, String> {
         let mut w = 0u32;
         let mut h = 0u32;
         let mut n = unsafe {
-            tapp_mac_copy_frame(self.ptr, out_rgba.as_mut_ptr(), out_rgba.len(), &mut w, &mut h)
+            tapp_mac_copy_frame(self.ptr, out_bgra.as_mut_ptr(), out_bgra.len(), &mut w, &mut h)
         };
         if n < 0 {
             let needed = (-n) as usize;
-            out_rgba.resize(needed, 0);
+            out_bgra.resize(needed, 0);
             n = unsafe {
-                tapp_mac_copy_frame(self.ptr, out_rgba.as_mut_ptr(), out_rgba.len(), &mut w, &mut h)
+                tapp_mac_copy_frame(self.ptr, out_bgra.as_mut_ptr(), out_bgra.len(), &mut w, &mut h)
             };
         }
         if n > 0 && w > 0 && h > 0 {
-            out_rgba.truncate(n as usize);
+            out_bgra.truncate(n as usize);
             Ok(Some((w as usize, h as usize)))
         } else {
             Ok(None)
