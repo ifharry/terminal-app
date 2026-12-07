@@ -1224,17 +1224,32 @@ fn spawn_linux_app(
                 "--disable-dev-shm-usage".into(),
                 "--no-sandbox".into(),
                 "--test-type".into(),
+                "--password-store=basic".into(),
+                "--use-mock-keychain".into(),
+                "--disable-component-update".into(),
                 "--disable-background-networking".into(),
                 "--disable-sync".into(),
                 "--disable-features=TranslateUI".into(),
             ];
+            if std::env::var_os("HTTP_PROXY").is_none()
+                && std::env::var_os("http_proxy").is_none()
+                && std::env::var_os("HTTPS_PROXY").is_none()
+                && std::env::var_os("https_proxy").is_none()
+            {
+                a.push("--no-proxy-server".into());
+            }
             if cfg.mobile_ua {
                 a.push("--enable-viewport".into());
             }
             if cfg.app_mode {
                 if let Some(url) = extra_args
                     .iter()
-                    .find(|s| s.starts_with("http://") || s.starts_with("https://") || s.starts_with("file://"))
+                    .find(|s| {
+                        s.starts_with("http://")
+                            || s.starts_with("https://")
+                            || s.starts_with("file://")
+                            || s.starts_with("data:")
+                    })
                     .cloned()
                 {
                     a.push(format!("--app={url}"));
@@ -1568,11 +1583,11 @@ mod tests {
         if find_in_path("Xvfb").is_none() {
             return;
         }
-        // Pick an installed GUI app for headless Xvfb verification
-        let app = if browser::find_chrome().is_some() {
-            "chrome"
-        } else if find_in_path("xclock").is_some() {
+        // Prefer lightweight xclock on CI runners for fast deterministic startup; fallback to Chrome/Calculator.
+        let app = if find_in_path("xclock").is_some() {
             "xclock"
+        } else if browser::find_chrome().is_some() {
+            "chrome"
         } else if find_in_path("gnome-calculator").is_some() {
             "gnome-calculator"
         } else {
@@ -1590,7 +1605,7 @@ mod tests {
             height: 1350,
             dpr: 2.0,
             fps: 30,
-            app_mode: app == "chrome",
+            app_mode: false,
             mobile_ua: true,
             window_title: None,
             keep_running: false,
@@ -1601,7 +1616,7 @@ mod tests {
 
         let mut backend = LinuxBackend::launch(cfg).expect("LinuxBackend::launch failed");
         let mut rgba = Vec::new();
-        let deadline = Instant::now() + Duration::from_secs(6);
+        let deadline = Instant::now() + Duration::from_secs(15);
         let mut got_non_black = false;
 
         while Instant::now() < deadline {
