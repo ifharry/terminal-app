@@ -22,6 +22,7 @@ typedef struct {
     uint32_t fps;
     bool keep_running;
     bool no_virtual_display;
+    bool app_mode;
 } TappMacLaunchOpts;
 
 typedef struct {

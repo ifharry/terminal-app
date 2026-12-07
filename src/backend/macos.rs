@@ -24,6 +24,7 @@ struct TappMacLaunchOpts {
     fps: u32,
     keep_running: bool,
     no_virtual_display: bool,
+    app_mode: bool,
 }
 
 #[repr(C)]
@@ -116,10 +117,11 @@ impl MacosBackend {
             window_title: c_title.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
             width_px: cfg.width.max(64),
             height_px: cfg.height.max(64),
-            scale: cfg.scale.max(1),
+            scale: (cfg.dpr.round() as u32).max(1),
             fps: cfg.fps.max(1),
             keep_running: cfg.keep_running,
             no_virtual_display: cfg.no_virtual_display,
+            app_mode: cfg.app_mode,
         };
 
         let mut err_buf = [0 as c_char; 512];
@@ -144,12 +146,16 @@ impl DisplayBackend for MacosBackend {
         let display = unsafe { CStr::from_ptr(raw.display_name.as_ptr()) }
             .to_string_lossy()
             .into_owned();
+        let scale = raw.scale.max(1) as f32;
         WindowSnapshot {
             app_name,
             app_pid: raw.app_pid,
             window_id: raw.window_id,
             width: raw.width_px,
             height: raw.height_px,
+            logical_width: ((raw.width_px as f32) / scale).round().max(1.0) as u32,
+            logical_height: ((raw.height_px as f32) / scale).round().max(1.0) as u32,
+            dpr: scale,
             display,
         }
     }

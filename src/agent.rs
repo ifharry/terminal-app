@@ -19,6 +19,9 @@ pub struct PaneMeta {
     pub window_id: u64,
     pub width: u32,
     pub height: u32,
+    pub logical_width: u32,
+    pub logical_height: u32,
+    pub dpr: f32,
     pub display: String,
     pub block: Option<String>,
     pub socket: String,
@@ -93,11 +96,14 @@ impl PaneServer {
         })
     }
 
-    pub fn update_size(&self, width: u32, height: u32) {
+    pub fn update_viewport(&self, width: u32, height: u32, logical_width: u32, logical_height: u32, dpr: f32) {
         if let Ok(raw) = fs::read_to_string(&self.meta_path) {
             if let Ok(mut meta) = serde_json::from_str::<PaneMeta>(&raw) {
                 meta.width = width;
                 meta.height = height;
+                meta.logical_width = logical_width;
+                meta.logical_height = logical_height;
+                meta.dpr = dpr;
                 if let Ok(json) = serde_json::to_string_pretty(&meta) {
                     let _ = fs::write(&self.meta_path, json);
                 }
@@ -261,11 +267,14 @@ fn run_inner(cmd: &str, rest: &[String], pane_sel: Option<&str>) -> Result<(), S
         }
         for p in panes {
             println!(
-                "{}\tpid {}\t{}x{}\t{}\t{}",
+                "{}\tpid {}\t{}x{}px ({}x{} @ {:.1}x)\t{}\t{}",
                 p.app,
                 p.pid,
                 p.width,
                 p.height,
+                p.logical_width,
+                p.logical_height,
+                p.dpr,
                 p.display,
                 p.block.unwrap_or_default()
             );

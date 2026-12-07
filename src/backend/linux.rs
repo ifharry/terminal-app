@@ -28,8 +28,8 @@ use crate::browser;
 use crate::input::{KeyCode, KeyEventKind, Modifiers, MouseButton, MouseKind};
 use crate::{app_log, debug_log};
 
-const CANVAS_MIN_W: u32 = 3840;
-const CANVAS_MIN_H: u32 = 2160;
+const CANVAS_MIN_W: u32 = 4096;
+const CANVAS_MIN_H: u32 = 4096;
 
 struct Atoms {
     wm_protocols: u32,
@@ -238,6 +238,7 @@ pub struct LinuxBackend {
     canvas_h: u32,
     pane_w: u32,
     pane_h: u32,
+    dpr: f32,
     managed_windows: Vec<Window>,
     transient_windows: HashSet<Window>,
     active_window: Option<Window>,
@@ -274,10 +275,21 @@ impl LinuxBackend {
         let root = conn.setup().roots[screen_num].root;
         let atoms = Atoms::intern(&conn)?;
 
-        // Create hidden WM check window & advertise EWMH support
+        // Create hidden WM check window & advertise EWMH support + HiDPI Xft.dpi
         let wm_check_win = conn.generate_id().map_err(|e| format!("generate_id: {e}"))?;
+        let dpr = cfg.dpr.clamp(0.5, 4.0);
         if owns_wm {
             setup_ewmh_wm(&conn, root, wm_check_win, &atoms, pane_w, pane_h)?;
+            let dpi = (96.0 * dpr).round() as u32;
+            let res_str = format!("Xft.dpi:\t{dpi}\nXft.antialias:\t1\nXft.hinting:\t1\n");
+            let _ = conn.change_property8(
+                PropMode::REPLACE,
+                root,
+                AtomEnum::RESOURCE_MANAGER,
+                AtomEnum::STRING,
+                res_str.as_bytes(),
+            );
+            let _ = conn.flush();
         }
 
         // Enable XDamage on root for event-driven low-CPU capture
@@ -343,6 +355,7 @@ impl LinuxBackend {
             canvas_h,
             pane_w,
             pane_h,
+            dpr,
             managed_windows: Vec::new(),
             transient_windows: HashSet::new(),
             active_window: None,
@@ -645,6 +658,9 @@ impl DisplayBackend for LinuxBackend {
             window_id: self.active_window.unwrap_or(self.root) as u64,
             width: self.pane_w,
             height: self.pane_h,
+            logical_width: ((self.pane_w as f32) / self.dpr).round().max(1.0) as u32,
+            logical_height: ((self.pane_h as f32) / self.dpr).round().max(1.0) as u32,
+            dpr: self.dpr,
             display: self.display_name.clone(),
         }
     }
@@ -1178,6 +1194,10 @@ fn spawn_linux_app(
     let lower = app_target.to_lowercase();
     let mut temp_profile = None;
 
+    let dpr = cfg.dpr.clamp(0.5, 4.0);
+    let logical_w = ((pane_w as f32) / dpr).round().max(120.0) as u32;
+    let logical_h = ((pane_h as f32) / dpr).round().max(120.0) as u32;
+
     let (bin, args, display_name) = if matches!(
         lower.as_str(),
         "chrome" | "google-chrome" | "google chrome" | "chromium" | "chromium-browser" | "browser"
@@ -1195,7 +1215,8 @@ fn spawn_linux_app(
             };
             let mut a = vec![
                 format!("--user-data-dir={}", profile.display()),
-                format!("--window-size={pane_w},{pane_h}"),
+                format!("--force-device-scale-factor={dpr:.2}"),
+                format!("--window-size={logical_w},{logical_h}"),
                 "--window-position=0,0".into(),
                 "--no-first-run".into(),
                 "--no-default-browser-check".into(),
@@ -1206,23 +1227,43 @@ fn spawn_linux_app(
                 "--disable-background-networking".into(),
                 "--disable-sync".into(),
                 "--disable-features=TranslateUI".into(),
-                "--new-window".into(),
             ];
+            if cfg.mobile_ua {
+                a.push("--enable-viewport".into());
+            }
+            if cfg.app_mode {
+                if let Some(url) = extra_args
+                    .iter()
+                    .find(|s| s.starts_with("http://") || s.starts_with("https://") || s.starts_with("file://"))
+                    .cloned()
+                {
+                    a.push(format!("--app={url}"));
+                    extra_args.retain(|s| s != &url);
+                } else {
+                    a.push("--new-window".into());
+                }
+            } else {
+                a.push("--new-window".into());
+            }
             a.extend(extra_args);
             (chrome_bin, a, "Chrome".to_string())
         } else if let Some(ff) = find_in_path("firefox") {
             let profile = std::env::temp_dir()
                 .join(format!("terminal-app-firefox-{}", std::process::id()));
             let _ = fs::create_dir_all(&profile);
+            let _ = fs::write(
+                profile.join("user.js"),
+                format!("user_pref(\"layout.css.devPixelsPerPx\", \"{dpr:.2}\");\n"),
+            );
             temp_profile = Some(profile.clone());
             let mut a = vec![
                 "-no-remote".into(),
                 "-profile".into(),
                 profile.display().to_string(),
                 "--width".into(),
-                pane_w.to_string(),
+                logical_w.to_string(),
                 "--height".into(),
-                pane_h.to_string(),
+                logical_h.to_string(),
             ];
             a.extend(extra_args);
             (ff, a, "Firefox".to_string())
@@ -1240,6 +1281,10 @@ fn spawn_linux_app(
                 let p = std::env::temp_dir()
                     .join(format!("terminal-app-firefox-{}", std::process::id()));
                 let _ = fs::create_dir_all(&p);
+                let _ = fs::write(
+                    p.join("user.js"),
+                    format!("user_pref(\"layout.css.devPixelsPerPx\", \"{dpr:.2}\");\n"),
+                );
                 temp_profile = Some(p.clone());
                 p
             }
@@ -1249,9 +1294,9 @@ fn spawn_linux_app(
             "-profile".into(),
             profile.display().to_string(),
             "--width".into(),
-            pane_w.to_string(),
+            logical_w.to_string(),
             "--height".into(),
-            pane_h.to_string(),
+            logical_h.to_string(),
         ];
         a.extend(extra_args);
         (ff, a, "Firefox".to_string())
@@ -1278,11 +1323,14 @@ fn spawn_linux_app(
         ));
     };
 
+    let gdk_scale = (dpr.round() as u32).max(1).to_string();
     let mut cmd = Command::new(&bin);
     cmd.args(&args)
         .env("DISPLAY", display)
         .env("GDK_BACKEND", "x11")
+        .env("GDK_SCALE", &gdk_scale)
         .env("QT_QPA_PLATFORM", "xcb")
+        .env("QT_SCALE_FACTOR", format!("{dpr:.2}"))
         .env("SDL_VIDEODRIVER", "x11")
         .env("MOZ_ENABLE_WAYLAND", "0")
         .env("ELECTRON_OZONE_PLATFORM_HINT", "x11")
@@ -1509,4 +1557,80 @@ fn keycode_to_keysym(code: KeyCode) -> Option<u32> {
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xvfb_backend_captures_and_resizes_mobile_to_desktop() {
+        if find_in_path("Xvfb").is_none() {
+            return;
+        }
+        // Pick an installed GUI app for headless Xvfb verification
+        let app = if browser::find_chrome().is_some() {
+            "chrome"
+        } else if find_in_path("xclock").is_some() {
+            "xclock"
+        } else if find_in_path("gnome-calculator").is_some() {
+            "gnome-calculator"
+        } else {
+            return;
+        };
+
+        let cfg = LaunchConfig {
+            app: app.to_string(),
+            app_args: if app == "chrome" {
+                vec!["data:text/html,<body style='background:rgb(40,120,220)'><h1>Hello</h1></body>".into()]
+            } else {
+                vec![]
+            },
+            width: 735,
+            height: 1350,
+            dpr: 2.0,
+            fps: 30,
+            app_mode: app == "chrome",
+            mobile_ua: true,
+            window_title: None,
+            keep_running: false,
+            no_virtual_display: false,
+            display_override: None,
+            profile_dir: None,
+        };
+
+        let mut backend = LinuxBackend::launch(cfg).expect("LinuxBackend::launch failed");
+        let mut rgba = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(6);
+        let mut got_non_black = false;
+
+        while Instant::now() < deadline {
+            backend.poll_events();
+            if let Ok(Some((w, h))) = backend.capture_rgba(&mut rgba) {
+                assert_eq!((w, h), (735, 1350));
+                if rgba.chunks_exact(4).any(|px| px[0] > 10 || px[1] > 10 || px[2] > 10) {
+                    got_non_black = true;
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        assert!(got_non_black, "expected rendered non-black pixels from {app} in Xvfb");
+
+        // Now resize dynamically from mobile portrait (735x1350) to desktop landscape (1440x900)
+        backend.resize(1440, 900).expect("resize failed");
+        std::thread::sleep(Duration::from_millis(150));
+        backend.poll_events();
+        let dims = backend.capture_rgba(&mut rgba).expect("capture after resize failed");
+        assert_eq!(dims, Some((1440, 900)));
+
+        // Verify mouse & keyboard injection don't error
+        backend.inject_mouse(100, 100, MouseKind::Move, Modifiers::default());
+        backend.inject_mouse(100, 100, MouseKind::Press(MouseButton::Left), Modifiers::default());
+        backend.inject_mouse(100, 100, MouseKind::Release(MouseButton::Left), Modifiers::default());
+        backend.inject_key(KeyCode::Char('a'), Modifiers::default(), KeyEventKind::Tap);
+
+        backend.shutdown();
+        assert!(!backend.is_alive());
+    }
 }

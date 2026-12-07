@@ -9,8 +9,9 @@ echo "Building terminal-app (release)..."
 cargo build --release --manifest-path "$REPO_DIR/Cargo.toml"
 
 mkdir -p "$INSTALL_DIR"
-cp "$REPO_DIR/target/release/terminal-app" "$INSTALL_DIR/terminal-app"
-chmod +x "$INSTALL_DIR/terminal-app"
+cp "$REPO_DIR/target/release/terminal-app" "$INSTALL_DIR/terminal-app.tmp.$$"
+chmod +x "$INSTALL_DIR/terminal-app.tmp.$$"
+mv -f "$INSTALL_DIR/terminal-app.tmp.$$" "$INSTALL_DIR/terminal-app"
 
 echo "Installed to $INSTALL_DIR/terminal-app"
 case ":$PATH:" in

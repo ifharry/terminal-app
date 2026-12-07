@@ -9,6 +9,7 @@ mod rex;
 mod session;
 mod skill;
 mod tty;
+mod viewport;
 
 use std::process;
 
@@ -28,10 +29,13 @@ USAGE:
 OPTIONS:
   --fps N                 target frame rate (default: 60)
   --transport MODE        kitty transport: auto | direct | shm (default: auto)
+  --dpr N                 device pixel ratio override (default: auto — 3x iPhone, 2x MacBook, 1x std)
+  --scale N               alias for --dpr
+  --mobile                force mobile responsive viewport scaling
+  --app                   Chrome frameless app mode (hides tabs, address bar, and infobars)
   --window TITLE          macOS: match window whose title contains TITLE
   --display :N            Linux: attach to an existing X11 display instead of spawning Xvfb
   --profile DIR           browser user-data-dir (default: isolated temporary profile)
-  --scale N               backing display scale factor (default: 1 on Linux, 2 on macOS)
   --no-virtual-display    macOS: capture window in-place without CGVirtualDisplay
   --no-hover              don't forward mouse hover motion
   --keep-running          don't terminate the app when the pane closes
@@ -130,10 +134,12 @@ fn main() {
     let mut no_hover = false;
     let mut keep_running = false;
     let mut no_virtual_display = false;
+    let mut app_mode = false;
+    let mut mobile = false;
     let mut window_title = None;
     let mut display_override = None;
     let mut profile_dir = None;
-    let mut scale = None;
+    let mut dpr: Option<f32> = None;
     let mut app_args: Vec<String> = Vec::new();
     let mut positional: Vec<String> = Vec::new();
 
@@ -150,6 +156,8 @@ fn main() {
             "--no-hover" => no_hover = true,
             "--keep-running" => keep_running = true,
             "--no-virtual-display" => no_virtual_display = true,
+            "--app" => app_mode = true,
+            "--mobile" => mobile = true,
             "--fps" => {
                 i += 1;
                 fps = args
@@ -157,9 +165,9 @@ fn main() {
                     .and_then(|v| v.parse().ok())
                     .unwrap_or_else(|| usage(2));
             }
-            "--scale" => {
+            "--dpr" | "--scale" => {
                 i += 1;
-                scale = Some(
+                dpr = Some(
                     args.get(i)
                         .and_then(|v| v.parse().ok())
                         .unwrap_or_else(|| usage(2)),
@@ -217,10 +225,12 @@ fn main() {
         no_hover,
         keep_running,
         no_virtual_display,
+        app_mode,
+        mobile,
         window_title,
         display_override,
         profile_dir,
-        scale,
+        dpr,
     };
 
     if let Err(e) = session::run(opts) {

@@ -53,7 +53,7 @@ pub fn install() -> Result<(), String> {
 
     reload_rex();
     println!(
-        "Added to Rex's command palette (cmd+shift+p):\n  Terminal App: Open App in a Pane…\n  Terminal App: Open URL in Chrome Pane…\nRemove with: terminal-app rex uninstall"
+        "Added to Rex's command palette (cmd+shift+p):\n  Terminal App: Open App in a Pane…\n  Terminal App: Open URL in Chrome Pane…\n  Terminal App: Open URL in Frameless Web App Pane…\nRemove with: terminal-app rex uninstall"
     );
     Ok(())
 }
@@ -157,6 +157,23 @@ rex.action{{
         url = "http://" .. url
       end
       open_in_pane(ctx, {{ "chrome", "--", url }}, "Chrome")
+    end
+  end,
+}}
+
+rex.action{{
+  name = "terminal_app_open_webapp",
+  title = "Terminal App: Open URL in Frameless Web App Pane…",
+  run = function(ctx)
+    local url = answer(rex.ui.input{{
+      title = "URL to open in frameless Chrome app pane",
+      placeholder = "http://localhost:8000",
+    }})
+    if url and url ~= "" then
+      if not url:match("^https?://") and not url:match("^file://") then
+        url = "http://" .. url
+      end
+      open_in_pane(ctx, {{ "--app", "chrome", "--", url }}, "Web App")
     end
   end,
 }}

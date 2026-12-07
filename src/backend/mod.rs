@@ -13,8 +13,10 @@ pub struct LaunchConfig {
     pub app_args: Vec<String>,
     pub width: u32,
     pub height: u32,
-    pub scale: u32,
+    pub dpr: f32,
     pub fps: u32,
+    pub app_mode: bool,
+    pub mobile_ua: bool,
     pub window_title: Option<String>,
     pub keep_running: bool,
     pub no_virtual_display: bool,
@@ -36,6 +38,9 @@ pub struct WindowSnapshot {
     pub window_id: u64,
     pub width: u32,
     pub height: u32,
+    pub logical_width: u32,
+    pub logical_height: u32,
+    pub dpr: f32,
     pub display: String,
 }
 

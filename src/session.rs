@@ -1,5 +1,6 @@
 //! Main interactive session loop connecting:
 //! - Terminal TTY (raw mode, Kitty graphics, mouse/keyboard input, SIGWINCH)
+//! - Adaptive Viewport / Auto-DPR (`src/viewport.rs`: iPhone mobile 3x, MacBook 2x, 1x desktop)
 //! - Platform `DisplayBackend` (Linux Xvfb/X11 or macOS CGVirtualDisplay/ScreenCaptureKit)
 //! - Agent Unix-socket IPC server (`screenshot`, `tap`, `type`, `key`, `scroll`, `close`)
 
@@ -11,10 +12,14 @@ use crate::backend::{self, LaunchConfig};
 use crate::input::{InputParser, KeyEventKind, Modifiers, MouseButton, MouseKind, TermEvent};
 use crate::kitty::KittyRenderer;
 use crate::tty::{TransportPref, Tty};
+use crate::viewport::{self, ClientFormFactor};
 use crate::{app_log, debug_log};
 
 static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
 static WINCH_RECEIVED: AtomicBool = AtomicBool::new(false);
+
+const MAX_CANVAS_W: usize = 4096;
+const MAX_CANVAS_H: usize = 4096;
 
 extern "C" fn handle_term_signal(_sig: libc::c_int) {
     STOP_REQUESTED.store(true, Ordering::SeqCst);
@@ -43,10 +48,12 @@ pub struct SessionOptions {
     pub no_hover: bool,
     pub keep_running: bool,
     pub no_virtual_display: bool,
+    pub app_mode: bool,
+    pub mobile: bool,
     pub window_title: Option<String>,
     pub display_override: Option<String>,
     pub profile_dir: Option<String>,
-    pub scale: Option<u32>,
+    pub dpr: Option<f32>,
 }
 
 pub fn run(opts: SessionOptions) -> Result<(), String> {
@@ -70,21 +77,32 @@ pub fn run(opts: SessionOptions) -> Result<(), String> {
     tty.enter_ui(kitty_kbd);
 
     let size = tty.size();
-    let (pane_w, pane_h) = size.effective_pixels();
-    let use_cell_fit = size.width_px == 0 || size.height_px == 0;
+    let client_hint = viewport::query_rex_client_hint(size);
+    let launch_dpr = viewport::choose_launch_dpr(size, &client_hint, opts.dpr, opts.mobile);
+    let mut vp = viewport::compute_viewport(
+        size,
+        &client_hint,
+        launch_dpr,
+        opts.dpr,
+        opts.mobile,
+        MAX_CANVAS_W,
+        MAX_CANVAS_H,
+    );
 
     tty.write_str(&format!(
-        "\x1b[H Launching {} ({}x{}, {:?})  ·  ctrl+q: close  ·  ctrl+esc: pause input",
-        opts.app, pane_w, pane_h, transport
+        "\x1b[H Launching {} ({}x{} CSS @ {:.1}x, {:?})  ·  ctrl+q: close  ·  ctrl+esc: pause input",
+        opts.app, vp.logical_w, vp.logical_h, vp.target_dpr, transport
     ));
 
     let launch_cfg = LaunchConfig {
         app: opts.app.clone(),
         app_args: opts.app_args.clone(),
-        width: pane_w as u32,
-        height: pane_h as u32,
-        scale: opts.scale.unwrap_or(if cfg!(target_os = "macos") { 2 } else { 1 }),
+        width: vp.render_w as u32,
+        height: vp.render_h as u32,
+        dpr: launch_dpr,
         fps: opts.fps.clamp(1, 120),
+        app_mode: opts.app_mode,
+        mobile_ua: opts.mobile || vp.form_factor == ClientFormFactor::Mobile,
         window_title: opts.window_title.clone(),
         keep_running: opts.keep_running,
         no_virtual_display: opts.no_virtual_display,
@@ -103,12 +121,21 @@ pub fn run(opts: SessionOptions) -> Result<(), String> {
 
     let info = backend.info();
     app_log!(
-        "session started app=\"{}\" pid={} display={} size={}x{} transport={:?} kitty_kbd={}",
+        "session started app=\"{}\" pid={} display={} pane={}x{} render={}x{} logical={}x{} launch_dpr={:.1} target_dpr={:.1} client={}:{} ({:?}) transport={:?} kitty_kbd={}",
         info.app_name,
         info.app_pid,
         info.display,
-        pane_w,
-        pane_h,
+        vp.pane_w,
+        vp.pane_h,
+        vp.render_w,
+        vp.render_h,
+        vp.logical_w,
+        vp.logical_h,
+        vp.launch_dpr,
+        vp.target_dpr,
+        client_hint.platform,
+        client_hint.label,
+        vp.form_factor,
         transport,
         kitty_kbd
     );
@@ -118,8 +145,11 @@ pub fn run(opts: SessionOptions) -> Result<(), String> {
         app_pid: info.app_pid,
         app: info.app_name.clone(),
         window_id: info.window_id,
-        width: info.width,
-        height: info.height,
+        width: vp.render_w as u32,
+        height: vp.render_h as u32,
+        logical_width: vp.logical_w,
+        logical_height: vp.logical_h,
+        dpr: vp.target_dpr,
         display: info.display.clone(),
         block: std::env::var("REX_BLOCK").ok(),
         socket: String::new(),
@@ -129,57 +159,104 @@ pub fn run(opts: SessionOptions) -> Result<(), String> {
     let mut renderer = KittyRenderer::new(transport);
     renderer.reset(
         &tty,
-        size.cell_width(),
-        size.cell_height(),
-        pane_w,
-        pane_h,
-        size.cols,
-        size.rows,
-        use_cell_fit,
+        vp.render_cell_w,
+        vp.render_cell_h,
+        vp.render_w,
+        vp.render_h,
+        vp.cols,
+        vp.rows,
+        vp.use_cell_fit,
     );
 
     let mut parser = InputParser::new();
     let mut stdin_buf = [0u8; 4096];
-    let mut rgba_buf: Vec<u8> = Vec::with_capacity(pane_w * pane_h * 4);
+    let mut rgba_buf: Vec<u8> = Vec::with_capacity(vp.render_w * vp.render_h * 4);
     let mut last_frame_dims: (usize, usize) = (0, 0);
 
     let frame_interval = Duration::from_micros(1_000_000 / (opts.fps.clamp(1, 120) as u64));
     let heartbeat_interval = Duration::from_millis(250);
+    let client_poll_interval = Duration::from_secs(2);
     let mut last_render = Instant::now() - frame_interval;
+    let mut last_client_poll = Instant::now();
     let mut last_stats = Instant::now();
     let mut last_size = size;
+    let mut last_client = client_hint;
     let mut input_paused = false;
     let mut force_capture = true;
 
     while !STOP_REQUESTED.load(Ordering::Relaxed) {
-        // 1. Handle terminal resize (SIGWINCH or missed early resize)
+        // 1. Handle terminal resize (SIGWINCH, missed early resize, or Rex client switch iPhone <-> MacBook)
         let winch = WINCH_RECEIVED.swap(false, Ordering::SeqCst);
-        if winch || last_render.elapsed() >= heartbeat_interval {
+        let check_size = winch || last_render.elapsed() >= heartbeat_interval;
+        if check_size {
             let new_size = tty.size();
-            if new_size != last_size {
-                last_size = new_size;
-                let (nw, nh) = new_size.effective_pixels();
-                let cell_fit = new_size.width_px == 0 || new_size.height_px == 0;
-                let _ = backend.resize(nw as u32, nh as u32);
-                renderer.reset(
-                    &tty,
-                    new_size.cell_width(),
-                    new_size.cell_height(),
-                    nw,
-                    nh,
-                    new_size.cols,
-                    new_size.rows,
-                    cell_fit,
-                );
-                if let Some(ref srv) = pane_server {
-                    srv.update_size(nw as u32, nh as u32);
+            let size_changed = new_size != last_size;
+            let client_changed = if size_changed || last_client_poll.elapsed() >= client_poll_interval {
+                last_client_poll = Instant::now();
+                let fresh = viewport::query_rex_client_hint(new_size);
+                if fresh != last_client {
+                    last_client = fresh;
+                    true
+                } else {
+                    false
                 }
-                force_capture = true;
-                debug_log!("resized pane to {}x{} ({}x{} cells)", nw, nh, new_size.cols, new_size.rows);
+            } else {
+                false
+            };
+
+            if size_changed || client_changed {
+                last_size = new_size;
+                let new_vp = viewport::compute_viewport(
+                    new_size,
+                    &last_client,
+                    launch_dpr,
+                    opts.dpr,
+                    opts.mobile,
+                    MAX_CANVAS_W,
+                    MAX_CANVAS_H,
+                );
+                if new_vp != vp {
+                    vp = new_vp;
+                    let _ = backend.resize(vp.render_w as u32, vp.render_h as u32);
+                    renderer.reset(
+                        &tty,
+                        vp.render_cell_w,
+                        vp.render_cell_h,
+                        vp.render_w,
+                        vp.render_h,
+                        vp.cols,
+                        vp.rows,
+                        vp.use_cell_fit,
+                    );
+                    if let Some(ref srv) = pane_server {
+                        srv.update_viewport(
+                            vp.render_w as u32,
+                            vp.render_h as u32,
+                            vp.logical_w,
+                            vp.logical_h,
+                            vp.target_dpr,
+                        );
+                    }
+                    force_capture = true;
+                    app_log!(
+                        "resized viewport pane={}x{} ({}x{} cells) -> render={}x{} logical={}x{} @ {:.1}x ({:?}, fit={})",
+                        vp.pane_w,
+                        vp.pane_h,
+                        vp.cols,
+                        vp.rows,
+                        vp.render_w,
+                        vp.render_h,
+                        vp.logical_w,
+                        vp.logical_h,
+                        vp.target_dpr,
+                        vp.form_factor,
+                        vp.use_cell_fit
+                    );
+                }
             }
         }
 
-        // 2. Poll terminal stdin (short non-blocking / 8ms timeout)
+        // 2. Poll terminal stdin (short 8ms timeout)
         match tty.read_stdin(&mut stdin_buf, 8) {
             Ok(n) if n > 0 => {
                 let events = parser.feed(&stdin_buf[..n]);
@@ -201,7 +278,8 @@ pub fn run(opts: SessionOptions) -> Result<(), String> {
                             if opts.no_hover && kind == MouseKind::Move {
                                 continue;
                             }
-                            backend.inject_mouse(x, y, kind, mods);
+                            let (rx, ry) = vp.map_terminal_to_render(x, y);
+                            backend.inject_mouse(rx, ry, kind, mods);
                             force_capture = true;
                         }
                         TermEvent::Key { code, mods, kind } => {
@@ -223,7 +301,6 @@ pub fn run(opts: SessionOptions) -> Result<(), String> {
             }
             Ok(_) => {}
             Err(_) => {
-                // Terminal closed / EOF
                 break;
             }
         }

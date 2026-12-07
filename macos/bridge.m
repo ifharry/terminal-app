@@ -468,6 +468,17 @@ TappMacSession *tapp_mac_launch(const TappMacLaunchOpts *opts, char *err_buf, si
             [args insertObject:rawApp atIndex:0];
             rawApp = @"Google Chrome";
         }
+        if (opts->app_mode && ([rawApp caseInsensitiveCompare:@"chrome"] == NSOrderedSame ||
+                               [rawApp caseInsensitiveCompare:@"Google Chrome"] == NSOrderedSame ||
+                               [rawApp caseInsensitiveCompare:@"Chromium"] == NSOrderedSame)) {
+            for (NSUInteger i = 0; i < args.count; i++) {
+                NSString *a = args[i];
+                if ([a hasPrefix:@"http://"] || [a hasPrefix:@"https://"] || [a hasPrefix:@"file://"]) {
+                    args[i] = [NSString stringWithFormat:@"--app=%@", a];
+                    break;
+                }
+            }
+        }
 
         NSURL *appURL = resolve_macos_app_url(rawApp);
         if (!appURL && [rawApp isEqualToString:@"Google Chrome"]) {

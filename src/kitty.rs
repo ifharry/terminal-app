@@ -160,14 +160,7 @@ impl KittyRenderer {
             return;
         };
 
-        // If terminal doesn't report pixel sizes (using cell-fit scaling), always upload full frame cleanly.
-        if self.use_cell_fit {
-            self.send_full_frame(tty, rgba, stride, w, h);
-            copy_rect_into(&mut self.prev_rgba, rgba, stride, w, h);
-            self.stats.total_render_ms += started.elapsed().as_secs_f64() * 1000.0;
-            return;
-        }
-
+        // Dirty-tile updates work in both 1:1 mode AND cell-aligned scaled mode (`c=tc, r=tr`)!
         let cols = (w + self.tile_w - 1) / self.tile_w;
         let rows = (h + self.tile_h - 1) / self.tile_h;
         let tx0 = x0 / self.tile_w;
@@ -223,6 +216,19 @@ impl KittyRenderer {
             let row = ry0 / self.cell_h + 1;
             let col = rx0 / self.cell_w + 1;
 
+            let tile_fit = if self.use_cell_fit {
+                if tw % self.cell_w == 0 && th % self.cell_h == 0 {
+                    Some(((tw / self.cell_w) as u16, (th / self.cell_h) as u16))
+                } else {
+                    self.send_full_frame(tty, rgba, stride, w, h);
+                    copy_rect_into(&mut self.prev_rgba, rgba, stride, w, h);
+                    self.stats.total_render_ms += started.elapsed().as_secs_f64() * 1000.0;
+                    return;
+                }
+            } else {
+                None
+            };
+
             // Pack contiguous RGBA tile
             self.tile_scratch.clear();
             self.tile_scratch.reserve(tw * th * 4);
@@ -234,7 +240,7 @@ impl KittyRenderer {
                 self.prev_rgba[poff..poff + tw * 4].copy_from_slice(&rgba[off..off + tw * 4]);
             }
 
-            if self.append_image(id, 1, tw, th, row, col, false) {
+            if self.append_image(id, 1, tw, th, row, col, tile_fit) {
                 self.active_overlay_ids.insert(id);
             }
         }
@@ -276,7 +282,11 @@ impl KittyRenderer {
             }
         }
 
-        let cell_fit = self.use_cell_fit;
+        let cell_fit = if self.use_cell_fit {
+            Some((self.pane_cols, self.pane_rows))
+        } else {
+            None
+        };
         self.append_image(1, 0, w, h, 1, 1, cell_fit);
 
         self.out_scratch.extend_from_slice(SYNC_END);
@@ -296,12 +306,11 @@ impl KittyRenderer {
         h: usize,
         row: usize,
         col: usize,
-        cell_fit: bool,
+        cell_fit: Option<(u16, u16)>,
     ) -> bool {
-        let fit_str = if cell_fit {
-            format!(",c={},r={}", self.pane_cols, self.pane_rows)
-        } else {
-            String::new()
+        let fit_str = match cell_fit {
+            Some((fc, fr)) => format!(",c={fc},r={fr}"),
+            None => String::new(),
         };
 
         match self.transport {
