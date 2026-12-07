@@ -19,8 +19,11 @@ pub struct PaneMeta {
     pub window_id: u64,
     pub width: u32,
     pub height: u32,
+    #[serde(default)]
     pub logical_width: u32,
+    #[serde(default)]
     pub logical_height: u32,
+    #[serde(default)]
     pub dpr: f32,
     pub display: String,
     pub block: Option<String>,
