@@ -18,6 +18,9 @@ fn skill_paths() -> Vec<PathBuf> {
     if home.join(".codex").is_dir() {
         paths.push(home.join(".codex/skills/terminal-app/SKILL.md"));
     }
+    if home.join(".config/opencode").is_dir() {
+        paths.push(home.join(".config/opencode/skills/terminal-app/SKILL.md"));
+    }
     paths
 }
 
