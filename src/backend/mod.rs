@@ -48,6 +48,10 @@ pub struct WindowSnapshot {
 
 pub trait DisplayBackend {
     fn info(&self) -> WindowSnapshot;
+    /// Current human-readable title of the active GUI window (e.g. active Chrome tab title).
+    fn window_title(&self) -> Option<String> {
+        None
+    }
     /// Optional OS file descriptor that becomes readable when display/damage events arrive
     /// (e.g. X11 socket fd on Linux for instant 0ms XDamage wakeup).
     fn poll_fd(&self) -> Option<RawFd> {

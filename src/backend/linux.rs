@@ -682,6 +682,46 @@ impl DisplayBackend for LinuxBackend {
         }
     }
 
+    fn window_title(&self) -> Option<String> {
+        let win = self.active_window.or_else(|| self.managed_windows.last().copied())?;
+        // Try EWMH _NET_WM_NAME (UTF-8) first, then legacy WM_NAME
+        if let Ok(cookie) = self.conn.get_property(
+            false,
+            win,
+            self.atoms.net_wm_name,
+            self.atoms.utf8_string,
+            0,
+            256,
+        ) {
+            if let Ok(reply) = cookie.reply() {
+                if !reply.value.is_empty() {
+                    let s = String::from_utf8_lossy(&reply.value).trim().to_string();
+                    if !s.is_empty() {
+                        return Some(s);
+                    }
+                }
+            }
+        }
+        if let Ok(cookie) = self.conn.get_property(
+            false,
+            win,
+            AtomEnum::WM_NAME,
+            AtomEnum::STRING,
+            0,
+            256,
+        ) {
+            if let Ok(reply) = cookie.reply() {
+                if !reply.value.is_empty() {
+                    let s = String::from_utf8_lossy(&reply.value).trim().to_string();
+                    if !s.is_empty() {
+                        return Some(s);
+                    }
+                }
+            }
+        }
+        None
+    }
+
     fn poll_events(&mut self) -> bool {
         let mut had_damage = self.damaged;
         self.damaged = false;

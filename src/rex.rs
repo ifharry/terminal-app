@@ -126,7 +126,14 @@ local function apps()
   local r = rex.exec{{ TA, "--list-apps" }}
   local items = {{}}
   for name in (r.stdout or ""):gmatch("[^\n]+") do
-    items[#items + 1] = {{ id = name, title = name }}
+    local low = name:lower()
+    local icon = "terminal"
+    if low:find("chrome") or low:find("firefox") or low:find("safari") or low:find("brave") or low:find("arc") then
+      icon = "globe"
+    elseif low:find("code") or low:find("xcode") or low:find("cursor") or low:find("zed") then
+      icon = "code"
+    end
+    items[#items + 1] = {{ id = name, title = name, icon = icon }}
   end
   return items
 end

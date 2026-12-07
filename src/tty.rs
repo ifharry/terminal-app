@@ -171,6 +171,37 @@ impl Tty {
         self.write_bytes(s.as_bytes());
     }
 
+    /// Sets the terminal/tab title (`OSC 0`), stripping control characters.
+    pub fn set_window_title(&self, title: &str) {
+        let clean: String = title
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(128)
+            .collect();
+        if !clean.is_empty() {
+            self.write_str(&format!("\x1b]0;{clean}\x1b\\"));
+        }
+    }
+
+    /// Emits Rex Program Status Protocol (`OSC 7501`) with `app=<slug>` (used by Rex for
+    /// grouping, filtering, and built-in app icons) and optional human-readable title.
+    pub fn set_program_status(&self, app_slug: &str, state: &str, title: Option<&str>) {
+        let mut seq = format!("\x1b]7501;state={state}:app={app_slug}");
+        if let Some(t) = title {
+            let clean: String = t.chars().filter(|c| !c.is_control()).take(128).collect();
+            if !clean.is_empty() {
+                let b64 = base64::engine::general_purpose::STANDARD.encode(clean.as_bytes());
+                seq.push_str(&format!(":title={b64}"));
+            }
+        }
+        seq.push_str("\x1b\\");
+        self.write_str(&seq);
+    }
+
+    pub fn clear_program_status(&self) {
+        self.write_str("\x1b]7501;state=clear\x1b\\");
+    }
+
     pub fn write_bytes(&self, bytes: &[u8]) {
         if bytes.is_empty() {
             return;

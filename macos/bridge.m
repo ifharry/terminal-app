@@ -607,6 +607,21 @@ void tapp_mac_get_info(TappMacSession *s, TappMacInfo *out_info) {
     snprintf(out_info->display_name, sizeof(out_info->display_name), "%s", s->display_name.UTF8String ?: "");
 }
 
+bool tapp_mac_get_window_title(TappMacSession *s, char *buf, size_t len) {
+    if (!s || !s->ax_window || !buf || len == 0) return false;
+    @autoreleasepool {
+        CFTypeRef tRef = NULL;
+        if (AXUIElementCopyAttributeValue(s->ax_window, kAXTitleAttribute, &tRef) == kAXErrorSuccess && tRef) {
+            NSString *title = (__bridge_transfer NSString *)tRef;
+            if (title.length > 0 && title.UTF8String) {
+                snprintf(buf, len, "%s", title.UTF8String);
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
 bool tapp_mac_poll_dirty(TappMacSession *s) {
     if (!s) return false;
     [s->frame_lock lock];

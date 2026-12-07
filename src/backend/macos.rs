@@ -45,6 +45,7 @@ extern "C" {
         err_len: usize,
     ) -> *mut TappMacSession;
     fn tapp_mac_get_info(s: *mut TappMacSession, out_info: *mut TappMacInfo);
+    fn tapp_mac_get_window_title(s: *mut TappMacSession, buf: *mut c_char, len: usize) -> bool;
     fn tapp_mac_poll_dirty(s: *mut TappMacSession) -> bool;
     fn tapp_mac_copy_frame(
         s: *mut TappMacSession,
@@ -158,6 +159,20 @@ impl DisplayBackend for MacosBackend {
             dpr: scale,
             display,
         }
+    }
+
+    fn window_title(&self) -> Option<String> {
+        let mut buf = [0 as c_char; 512];
+        if unsafe { tapp_mac_get_window_title(self.ptr, buf.as_mut_ptr(), buf.len()) } {
+            let s = unsafe { CStr::from_ptr(buf.as_ptr()) }
+                .to_string_lossy()
+                .trim()
+                .to_string();
+            if !s.is_empty() {
+                return Some(s);
+            }
+        }
+        None
     }
 
     fn poll_events(&mut self) -> bool {

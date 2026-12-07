@@ -31,15 +31,27 @@ Inspired by [frkcn/terminal-app](https://github.com/frkcn/terminal-app), rebuilt
 
 ## Quick Start
 
+### Install with Homebrew (macOS & Linux)
+
+```sh
+brew install ifharry/tap/terminal-app
+```
+
+### Or build from source
+
 ```sh
 git clone https://github.com/ifharry/terminal-app.git
 cd terminal-app
 ./scripts/install.sh
+```
 
-# Optional: install Chrome for Testing locally on headless Linux (no sudo)
+### Optional setup
+
+```sh
+# Install Chrome for Testing locally on headless Linux (no sudo)
 terminal-app browser install
 
-# Optional: add actions to Rex's command palette (Cmd+Shift+P)
+# Add actions to Rex's command palette (Cmd+Shift+P)
 terminal-app rex install
 
 # Verify setup

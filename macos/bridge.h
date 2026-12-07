@@ -37,6 +37,7 @@ typedef struct {
 
 TappMacSession *tapp_mac_launch(const TappMacLaunchOpts *opts, char *err_buf, size_t err_len);
 void tapp_mac_get_info(TappMacSession *s, TappMacInfo *out_info);
+bool tapp_mac_get_window_title(TappMacSession *s, char *buf, size_t len);
 bool tapp_mac_poll_dirty(TappMacSession *s);
 /// Copies latest RGBA8888 frame into `out_buf` (capacity `cap`).
 /// Returns byte count copied (>0) on success, 0 if no frame yet, or negative required size if `cap` is too small.

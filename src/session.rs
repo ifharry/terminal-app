@@ -207,6 +207,11 @@ pub fn run(opts: SessionOptions) -> Result<(), String> {
     };
 
     let info = backend.info();
+    let app_slug = normalize_app_slug(&info.app_name);
+    set_process_comm(&app_slug);
+    tty.set_window_title(&info.app_name);
+    tty.set_program_status(&app_slug, "idle", Some(&info.app_name));
+
     app_log!(
         "session started app=\"{}\" pid={} display={} pane={}x{} render={}x{} logical={}x{} launch_dpr={:.1} target_dpr={:.1} fps={} client={}:{} ({:?}) transport={:?} kitty_kbd={}",
         info.app_name,
@@ -354,6 +359,8 @@ pub fn run(opts: SessionOptions) -> Result<(), String> {
 
     let mut last_size = size;
     let mut last_client = client_hint;
+    let mut last_win_title = info.app_name.clone();
+    let mut last_title_poll = Instant::now();
     let mut input_paused = false;
     let mut dirty = true;
 
@@ -562,7 +569,18 @@ pub fn run(opts: SessionOptions) -> Result<(), String> {
             }
         }
 
-        // 6. Periodic debug stats
+        // 6. Periodic debug stats & live GUI window title sync to Rex tab / OSC 7501
+        if now.duration_since(last_title_poll) >= Duration::from_secs(1) {
+            last_title_poll = now;
+            if let Some(wt) = backend.window_title() {
+                if wt != last_win_title {
+                    last_win_title = wt.clone();
+                    tty.set_window_title(&wt);
+                    tty.set_program_status(&app_slug, "idle", Some(&wt));
+                }
+            }
+        }
+
         if now.duration_since(last_stats) >= Duration::from_secs(5) {
             last_stats = now;
             let (s, dropped) = pump.stats();
@@ -628,10 +646,57 @@ pub fn run(opts: SessionOptions) -> Result<(), String> {
     STOP_REQUESTED.store(true, Ordering::SeqCst);
     pump.stop();
     backend.shutdown();
+    tty.clear_program_status();
     tty.leave_ui(kitty_kbd);
     tty.restore_raw();
     Ok(())
 }
+
+fn normalize_app_slug(name: &str) -> String {
+    let low = name.trim().to_lowercase();
+    match low.as_str() {
+        "google chrome" | "chrome" | "chromium" | "chromium-browser" | "google-chrome" => {
+            "chrome".into()
+        }
+        "visual studio code" | "code" | "vscode" => "vscode".into(),
+        "firefox" | "mozilla firefox" => "firefox".into(),
+        "safari" => "safari".into(),
+        "calculator" | "gnome-calculator" => "calculator".into(),
+        _ => {
+            let s: String = low
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '+' | '-') {
+                        c
+                    } else {
+                        '-'
+                    }
+                })
+                .take(32)
+                .collect();
+            let trimmed = s.trim_matches('-');
+            if trimmed.is_empty() {
+                "terminal-app".into()
+            } else {
+                trimmed.to_string()
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn set_process_comm(slug: &str) {
+    // Linux PR_SET_NAME truncates to 15 bytes + NUL; updates /proc/<pid>/comm for Rex process icon matching
+    let short: String = slug.chars().take(15).collect();
+    if let Ok(c) = std::ffi::CString::new(short) {
+        unsafe {
+            libc::prctl(libc::PR_SET_NAME, c.as_ptr() as libc::c_ulong, 0, 0, 0);
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn set_process_comm(_slug: &str) {}
 
 fn handle_agent_request(
     req: AgentRequest,
